@@ -8,14 +8,19 @@ From the repository root, with Python 3.9 or later:
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-cp .env.example .env
-python -m draft_coach.cli load-demo
+cp -n .env.example .env
+python -m draft_coach.cli sync-heroes
+python -m draft_coach.cli import-opendota --days 7 --max-pages 24
 python -m uvicorn draft_coach.api:app --reload
 ```
 
 Use `http://127.0.0.1:8000` as the API base URL. The [Swagger UI](http://127.0.0.1:8000/docs) and [OpenAPI schema](http://127.0.0.1:8000/openapi.json) are served by the same process.
 
-Set `CORS_ORIGINS` in `.env` to the comma-separated frontend origins, including scheme and port and omitting trailing slashes. The example allows `http://localhost:5173` and `http://127.0.0.1:5173`. Restart the API after changing environment values. A blank `OPENROUTER_API_KEY` enables deterministic Ukrainian template explanations. The demo API works offline after dependency installation. Hero images and icons are CDN URLs, so give the picker an image fallback when the browser is offline.
+Set `CORS_ORIGINS` in `.env` to the comma-separated frontend origins, including scheme and port and omitting trailing slashes. The example allows `http://localhost:5173` and `http://127.0.0.1:5173`.
+
+Set `OPENROUTER_API_KEY` in the backend's `.env` to enable generated explanations. Create a key in [OpenRouter](https://openrouter.ai/settings/keys). Set `OPENDOTA_API_KEY` if you have an [OpenDota key](https://www.opendota.com/api-keys). Public data import also works without one. The browser sends neither provider key. Restart the API after changing environment values. A blank OpenRouter key enables deterministic Ukrainian template explanations.
+
+In Swagger UI, run `GET /dataset` to confirm `source: "opendota"` and `demo: false`. Then open `POST /draft/recommendations`, select **Try it out**, and execute the **Mid hero pool into Luna** example. Statistics and ordering depend on the most recent import. Generated explanations are requested when every recommended hero has pair evidence.
 
 ## Endpoints
 
@@ -104,9 +109,9 @@ HTTP 422 means the draft failed validation. Read the `detail` array, using each 
 
 HTTP 503 has an object in `detail` with required string fields `code` and `message`. For `dataset_unavailable`, prompt the user to try again once statistics are available and preserve their draft. The server checks JSON shape before dataset availability and validates IDs against the catalog when a dataset is active.
 
-## Demo requests and copyable mock responses
+## Copyable mock responses
 
-These examples use the shipped 28-match synthetic dataset. Timestamps under `imported_at` vary by load. The normal ranking example uses a mocked successful OpenRouter reply. With a blank key, the local demo gives the same ranking and data with template explanations.
+These examples come from the automated test fixtures. The running API uses public OpenDota matches imported by the setup commands. The normal ranking example uses a mocked successful OpenRouter reply. Timestamps under `imported_at` vary by import.
 
 ### Demo request
 
@@ -143,7 +148,7 @@ HTTP 503
 
 ### Demo hero catalog
 
-HTTP 200. This is the complete catalog on a fresh demo database.
+HTTP 200. This is the complete catalog for the test fixture. The synced catalog contains the current dotaconstants entries.
 
 ~~~json
 [

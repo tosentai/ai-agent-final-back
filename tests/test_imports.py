@@ -105,3 +105,15 @@ def test_failed_write_rolls_back_dataset_and_statistics(demo_store, draft_payloa
     with pytest.raises(sqlite3.IntegrityError):
         demo_store.publish([unknown_hero], "opendota", START, END)
     assert demo_store.snapshot(draft) == previous
+
+
+def test_optional_open_dota_key_is_sent_as_a_header(demo_store):
+    def respond(request):
+        assert request.url.host == "api.opendota.com"
+        assert request.headers["Authorization"] == "Bearer fixture-key"
+        assert "api_key" not in request.url.params
+        return httpx.Response(200, json=[ROW])
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        result = import_public(demo_store, client, START, END, 1, api_key="fixture-key")
+        assert result.source == "opendota"

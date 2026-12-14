@@ -2,13 +2,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from draft_coach.api import create_app
-from draft_coach.cli import main
 
 
-def test_offline_demo_next_pick_then_ban(settings, draft_payload, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(settings.database_path))
-    monkeypatch.setattr("sys.argv", ["draft_coach.cli", "load-demo"])
-    main()
+def test_next_pick_then_ban_end_to_end(settings, draft_payload, demo_store):
     with TestClient(create_app(settings)) as client:
         assert client.get("/docs").status_code == 200
         assert client.get("/openapi.json").status_code == 200

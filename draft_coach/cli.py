@@ -1,11 +1,11 @@
 import argparse
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
 from .config import Settings
-from .imports import import_public, load_demo, sync_catalog
+from .imports import import_public, sync_catalog
 from .storage import Store
 
 
@@ -24,26 +24,35 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Manage Draft Coach data.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("sync-heroes", help="Sync the hero catalog from dotaconstants.")
-    commands.add_parser("load-demo", help="Load the bundled synthetic dataset offline.")
     public = commands.add_parser("import-opendota", help="Import sampled public matches.")
-    public.add_argument("--start", required=True, type=utc_datetime, help="Inclusive UTC start.")
-    public.add_argument("--end", required=True, type=utc_datetime, help="Exclusive UTC end.")
+    period = public.add_mutually_exclusive_group(required=True)
+    period.add_argument("--start", type=utc_datetime, help="Inclusive UTC start.")
+    period.add_argument("--days", type=int, help="Look back this many days from current UTC time.")
+    public.add_argument("--end", type=utc_datetime, help="Exclusive UTC end (with --start).")
     public.add_argument("--max-pages", type=int, default=10)
     args = parser.parse_args()
 
     try:
-        store = Store(Settings.from_env().database_path)
+        settings = Settings.from_env()
+        store = Store(settings.database_path)
         store.initialize()
-        if args.command == "load-demo":
-            print(load_demo(store).model_dump_json(indent=2))
-            return
         with httpx.Client(timeout=15, follow_redirects=True) as client:
             if args.command == "sync-heroes":
                 print(f"Synced {sync_catalog(store, client)} heroes.")
             else:
-                dataset = import_public(store, client, args.start, args.end, args.max_pages)
+                start, end = args.start, args.end
+                if args.days is not None:
+                    if args.days < 1 or end is not None:
+                        public.error("--days must be positive and used without --end.")
+                    end = datetime.now(timezone.utc)
+                    start = end - timedelta(days=args.days)
+                elif end is None:
+                    public.error("--start requires --end.")
+                dataset = import_public(
+                    store, client, start, end, args.max_pages, api_key=settings.opendota_key
+                )
                 print(dataset.model_dump_json(indent=2))
-    except (ValueError, OSError, KeyError, TypeError, httpx.HTTPError, sqlite3.Error) as error:
+    except (ValueError, OverflowError, OSError, KeyError, TypeError, httpx.HTTPError, sqlite3.Error) as error:
         parser.exit(1, f"Data command failed: {error}\n")
 
 

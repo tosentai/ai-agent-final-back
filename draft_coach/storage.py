@@ -183,8 +183,6 @@ class Store:
         source: DatasetSource,
         period_start: datetime,
         period_end: datetime,
-        *,
-        demo_catalog: Optional[list[Hero]] = None,
     ) -> Dataset:
         unique = {}
         for match in matches:
@@ -198,7 +196,7 @@ class Store:
             period_end=period_end,
             unique_match_count=len(unique),
             imported_at=datetime.now(timezone.utc),
-            demo=demo_catalog is not None,
+            demo=source == "synthetic_demo",
         )
         stats = aggregate(unique.values())
         digest = hashlib.sha256(metadata.model_dump_json(exclude={"imported_at"}).encode())
@@ -209,8 +207,6 @@ class Store:
                 sorted(match.radiant_team), sorted(match.dire_team),
             )).encode())
         with self.connection() as conn:
-            if demo_catalog is not None:
-                upsert_catalog(conn, demo_catalog)
             conn.execute("DELETE FROM pair_stats")
             conn.execute("DELETE FROM hero_stats")
             conn.executemany(

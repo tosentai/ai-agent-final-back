@@ -1,7 +1,5 @@
-import json
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from pathlib import Path
 from time import sleep
 from typing import Callable, Optional
 
@@ -10,18 +8,22 @@ import httpx
 from .models import Dataset, Hero
 from .storage import Match, Store
 
-DATA_PATH = Path(__file__).with_name("data")
 DOTACONSTANTS_URL = "https://raw.githubusercontent.com/odota/dotaconstants/master/build/heroes.json"
 IMAGE_BASE_URL = "https://cdn.cloudflare.steamstatic.com"
 PUBLIC_MATCHES_URL = "https://api.opendota.com/api/publicMatches"
 MAX_REQUEST_ATTEMPTS = 3
 
 
-def fetch_json(client: httpx.Client, url: str, params: Optional[dict] = None):
+def fetch_json(
+    client: httpx.Client,
+    url: str,
+    params: Optional[dict] = None,
+    headers: Optional[dict[str, str]] = None,
+):
     for attempt in range(MAX_REQUEST_ATTEMPTS):
         delay = 2 ** attempt
         try:
-            response = client.get(url, params=params)
+            response = client.get(url, params=params, headers=headers)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as error:
@@ -97,6 +99,7 @@ def import_public(
     end: datetime,
     max_pages: int,
     *,
+    api_key: str = "",
     progress: Callable[[str], None] = print,
 ) -> Dataset:
     if start.utcoffset() is None or end.utcoffset() is None or start >= end or max_pages < 1:
@@ -107,10 +110,11 @@ def import_public(
 
     matches = {}
     cursor = None
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
     lower, upper = start.timestamp(), end.timestamp()
     for page_number in range(1, max_pages + 1):
         params = {"less_than_match_id": cursor} if cursor is not None else None
-        page = fetch_json(client, PUBLIC_MATCHES_URL, params)
+        page = fetch_json(client, PUBLIC_MATCHES_URL, params, headers)
         if not isinstance(page, list):
             raise ValueError("Unexpected OpenDota response: expected an array.")
         if not page:
@@ -129,26 +133,4 @@ def import_public(
         progress(f"Page {page_number}: {len(matches)} unique valid matches in the period.")
     return store.publish(
         matches.values(), "opendota", start.astimezone(timezone.utc), end.astimezone(timezone.utc)
-    )
-
-
-def load_demo(store: Store) -> Dataset:
-    catalog = [
-        Hero.model_validate(row)
-        for row in json.loads((DATA_PATH / "demo_heroes.json").read_text())
-    ]
-    known = {hero.id for hero in catalog}
-    fixture = json.loads((DATA_PATH / "demo_matches.json").read_text())
-    matches = []
-    for row in fixture:
-        match = parse_match(row, known)
-        if match is None:
-            raise ValueError("The bundled demo contains an invalid match.")
-        matches.append(match)
-    return store.publish(
-        matches,
-        "synthetic_demo",
-        datetime(2025, 1, 1, tzinfo=timezone.utc),
-        datetime(2025, 1, 2, tzinfo=timezone.utc),
-        demo_catalog=catalog,
     )

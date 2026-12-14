@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -54,7 +54,20 @@ def create_app(
         "/draft/recommendations",
         responses={503: {"model": DatasetError, "description": "No statistics dataset is active."}},
     )
-    def recommendations(draft: Draft) -> DraftResult:
+    def recommendations(
+        draft: Annotated[Draft, Body(openapi_examples={
+            "mid_pick": {
+                "summary": "Mid hero pool into Luna",
+                "value": {
+                    "position": 2,
+                    "hero_pool": [13, 17, 25, 39],
+                    "ally_picks": [2, 5],
+                    "enemy_picks": [48],
+                    "bans": [39],
+                },
+            },
+        })],
+    ) -> DraftResult:
         try:
             snapshot = store.snapshot(draft)
         except UnknownHeroes as error:

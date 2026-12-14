@@ -14,6 +14,7 @@ class Settings:
     shrinkage_games: int = DEFAULT_SHRINKAGE_GAMES
     openrouter_key: str = field(default="", repr=False)
     openrouter_model: str = "openrouter/free"
+    opendota_key: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -31,4 +32,5 @@ class Settings:
             shrinkage_games=shrinkage_games,
             openrouter_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
             openrouter_model=os.getenv("OPENROUTER_MODEL", "openrouter/free"),
+            opendota_key=os.getenv("OPENDOTA_API_KEY", "").strip(),
         )
