@@ -7,9 +7,9 @@ from fastapi.testclient import TestClient
 
 from draft_coach.api import create_app
 from draft_coach.config import Settings
-from draft_coach.imports import parse_match
+from draft_coach.data.imports import parse_match
 from draft_coach.models import Hero
-from draft_coach.storage import Store
+from draft_coach.data.storage import Store
 
 DATA = Path(__file__).with_name("data")
 

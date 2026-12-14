@@ -1,20 +1,9 @@
-from dataclasses import dataclass
 from statistics import mean
 
-from .config import DEFAULT_SHRINKAGE_GAMES
-from .models import Draft, Evidence, EvidenceType, RankedHero, RankingMode
-
-
-@dataclass(frozen=True)
-class Counts:
-    games: int
-    wins: int
-
-
-@dataclass(frozen=True)
-class Statistics:
-    baselines: dict[int, Counts]
-    pairs: dict[tuple[EvidenceType, int, int], Counts]
+from ..config import DEFAULT_SHRINKAGE_GAMES
+from ..models.draft import Draft
+from ..models.recommendation import Evidence, RankedHero, RankingMode
+from ..models.statistics import Counts, EvidenceType, Statistics
 
 
 def rank(

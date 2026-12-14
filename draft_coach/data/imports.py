@@ -5,8 +5,10 @@ from typing import Callable, Optional
 
 import httpx
 
-from .models import Dataset, Hero
-from .storage import Match, Store
+from ..models.dataset import Dataset
+from ..models.hero import Hero
+from ..models.match import Match
+from .storage import Store
 
 DOTACONSTANTS_URL = "https://raw.githubusercontent.com/odota/dotaconstants/master/build/heroes.json"
 IMAGE_BASE_URL = "https://cdn.cloudflare.steamstatic.com"

@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from draft_coach.api import create_app
-from draft_coach.explanations import Explainer
+from draft_coach.services.explanations import Explainer
 from test_explanations import provider_client, provider_response
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs" / "API.md"

@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -95,3 +97,13 @@ def test_cors_preflight(client):
     assert response.headers["access-control-allow-origin"] == headers["Origin"]
     response = client.options("/draft/recommendations", headers={**headers, "Origin": "https://other.test"})
     assert response.status_code == 400
+
+
+def test_app_instances_use_their_own_dataset(settings, demo_store, draft_payload):
+    empty_settings = replace(settings, database_path=settings.database_path.with_name("empty.sqlite3"))
+
+    with TestClient(create_app(settings)) as populated, TestClient(create_app(empty_settings)) as empty:
+        assert populated.get("/dataset").json()["unique_match_count"] == 28
+        assert empty.get("/dataset").json() is None
+        assert populated.post("/draft/recommendations", json=draft_payload).status_code == 200
+        assert empty.post("/draft/recommendations", json=draft_payload).status_code == 503

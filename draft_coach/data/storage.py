@@ -3,14 +3,16 @@ import json
 import sqlite3
 from collections import Counter
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from itertools import combinations, product
 from pathlib import Path
 from typing import Iterable, Iterator, Optional
 
-from .models import Dataset, DatasetSource, Draft, EvidenceType, Hero
-from .ranking import Counts, Statistics
+from ..models.dataset import Dataset, DatasetSource
+from ..models.draft import Draft
+from ..models.hero import Hero
+from ..models.match import Match
+from ..models.statistics import Counts, EvidenceType, Snapshot, Statistics
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS heroes (
@@ -49,22 +51,6 @@ def upsert_catalog(conn: sqlite3.Connection, heroes: list[Hero]) -> None:
     conn.executemany(HERO_UPSERT, (
         (hero.id, hero.name, hero.image_url, hero.icon_url) for hero in heroes
     ))
-
-
-@dataclass(frozen=True)
-class Match:
-    match_id: int
-    start_time: int
-    radiant_win: bool
-    radiant_team: tuple[int, ...]
-    dire_team: tuple[int, ...]
-
-
-@dataclass(frozen=True)
-class Snapshot:
-    dataset: Dataset
-    version: str
-    stats: Statistics
 
 
 class UnknownHeroes(ValueError):

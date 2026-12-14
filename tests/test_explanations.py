@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from openai import OpenAI
 
 from draft_coach.api import create_app
-from draft_coach.explanations import Explainer
+from draft_coach.services.explanations import Explainer
 
 
 def completion_response(candidates, kind):
@@ -96,7 +96,7 @@ def test_verified_explanations_leave_ranking_untouched_and_cache_normalized_draf
         }
         return provider_client(respond)
 
-    monkeypatch.setattr("draft_coach.explanations.OpenAI", openrouter_sdk)
+    monkeypatch.setattr("draft_coach.services.explanations.OpenAI", openrouter_sdk)
     with TestClient(create_app(replace(settings, openrouter_key="test-key"))) as with_key:
         result = with_key.post("/draft/recommendations", json=draft_payload).json()
         reordered = {key: list(reversed(value)) if isinstance(value, list) else value

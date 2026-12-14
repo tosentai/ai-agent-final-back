@@ -7,7 +7,9 @@ from typing import Annotated, Optional
 from openai import OpenAI, OpenAIError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .models import Draft, HeroId, RankedHero, RankingMode, Recommendation
+from ..models.draft import Draft
+from ..models.hero import HeroId
+from ..models.recommendation import RankedHero, RankingMode, Recommendation
 
 PROMPT_VERSION = "1"
 CACHE_SIZE = 256

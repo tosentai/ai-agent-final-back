@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from draft_coach.imports import import_public, parse_match
+from draft_coach.data.imports import import_public, parse_match
 from draft_coach.models import Draft
-from draft_coach.ranking import Counts
-from draft_coach.storage import Match
+from draft_coach.models.match import Match
+from draft_coach.models.statistics import Counts
 
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 END = datetime(2025, 1, 2, tzinfo=timezone.utc)
@@ -69,7 +69,7 @@ def test_rejects_incomplete_or_invalid_lineup(change):
 
 def test_failed_later_page_preserves_previous_dataset(demo_store, monkeypatch):
     delays = []
-    monkeypatch.setattr("draft_coach.imports.sleep", delays.append)
+    monkeypatch.setattr("draft_coach.data.imports.sleep", delays.append)
 
     def respond(request):
         if "less_than_match_id" not in request.url.params:
@@ -86,7 +86,7 @@ def test_failed_later_page_preserves_previous_dataset(demo_store, monkeypatch):
 
 def test_timeout_retries_then_succeeds(demo_store, monkeypatch):
     delays = []
-    monkeypatch.setattr("draft_coach.imports.sleep", delays.append)
+    monkeypatch.setattr("draft_coach.data.imports.sleep", delays.append)
 
     def respond(request):
         if not delays:

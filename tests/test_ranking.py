@@ -1,7 +1,8 @@
 import pytest
 
 from draft_coach.models import Draft
-from draft_coach.ranking import Counts, Statistics, rank
+from draft_coach.models.statistics import Counts, Statistics
+from draft_coach.services.ranking import rank
 
 
 def test_weighting_averages_each_component_and_skips_missing_pairs():

@@ -1,5 +1,6 @@
 from draft_coach.models import Draft
-from draft_coach.ranking import Statistics, rank
+from draft_coach.models.statistics import Statistics
+from draft_coach.services.ranking import rank
 
 POOL = [13, 17, 25, 39]
 # Acceptable picks are manual labels for these synthetic scenarios.
