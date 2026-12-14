@@ -14,6 +14,8 @@ DOTACONSTANTS_URL = "https://raw.githubusercontent.com/odota/dotaconstants/maste
 IMAGE_BASE_URL = "https://cdn.cloudflare.steamstatic.com"
 PUBLIC_MATCHES_URL = "https://api.opendota.com/api/publicMatches"
 MAX_REQUEST_ATTEMPTS = 3
+MAX_RETRY_DELAY_SECONDS = 60
+ANONYMOUS_PAGE_DELAY_SECONDS = 1.1
 
 
 def fetch_json(
@@ -42,7 +44,7 @@ def fetch_json(
                         delay = max(0, (retry_at - datetime.now(timezone.utc)).total_seconds())
                 except (ValueError, OverflowError):
                     pass
-            if attempt == MAX_REQUEST_ATTEMPTS - 1 or delay > 30:
+            if attempt == MAX_REQUEST_ATTEMPTS - 1 or delay > MAX_RETRY_DELAY_SECONDS:
                 raise
         except httpx.TransportError:
             if attempt == MAX_REQUEST_ATTEMPTS - 1:
@@ -115,6 +117,8 @@ def import_public(
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
     lower, upper = start.timestamp(), end.timestamp()
     for page_number in range(1, max_pages + 1):
+        if cursor is not None and not api_key:
+            sleep(ANONYMOUS_PAGE_DELAY_SECONDS)
         params = {"less_than_match_id": cursor} if cursor is not None else None
         page = fetch_json(client, PUBLIC_MATCHES_URL, params, headers)
         if not isinstance(page, list):

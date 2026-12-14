@@ -17,7 +17,7 @@ Add your [OpenRouter key](https://openrouter.ai/settings/keys) to `OPENROUTER_AP
 
 ```sh
 python -m draft_coach.cli sync-heroes
-python -m draft_coach.cli import-opendota --days 7 --max-pages 24
+python -m draft_coach.cli import-opendota --days 7
 python -m uvicorn draft_coach.api:app --reload
 ```
 
@@ -36,10 +36,10 @@ See the [frontend API integration guide](docs/API.md) and the [OpenAPI schema](h
 Run the import again to replace the active dataset. To use an explicit UTC date range, run:
 
 ```sh
-python -m draft_coach.cli import-opendota --start 2026-12-07 --end 2026-12-15 --max-pages 24
+python -m draft_coach.cli import-opendota --start 2026-12-07 --end 2026-12-15 --max-pages 100
 ```
 
-The start is inclusive and the end is exclusive, with UTC assumed when an offset is omitted. The importer scans newest-first [OpenDota public match pages](https://opendota.apidocumentation.com/) using the smallest ID from the previous page as `less_than_match_id`. It keeps completed matches with two valid, disjoint five-hero lineups, deduplicates by match ID, and publishes the new dataset in one SQLite transaction. The page cap and OpenDota's sampling determine coverage. A failed import leaves the previous dataset active.
+The start is inclusive and the end is exclusive, with UTC assumed when an offset is omitted. The importer scans newest-first [OpenDota public match pages](https://opendota.apidocumentation.com/) using the smallest ID from the previous page as `less_than_match_id`. It keeps completed matches with two valid, disjoint five-hero lineups, deduplicates by match ID, and publishes the new dataset in one SQLite transaction. The importer scans up to 100 pages by default. Set `--max-pages` to adjust coverage of OpenDota's sample. Requests are spaced out when no API key is configured. A failed import leaves the previous dataset active.
 
 Catalog sync upserts the [dotaconstants hero catalog](https://github.com/odota/dotaconstants). Existing IDs are retained for compatibility with stored data. The API server reads the active dataset and serves it without running imports during startup or requests.
 

@@ -29,7 +29,10 @@ def main() -> None:
     period.add_argument("--start", type=utc_datetime, help="Inclusive UTC start.")
     period.add_argument("--days", type=int, help="Look back this many days from current UTC time.")
     public.add_argument("--end", type=utc_datetime, help="Exclusive UTC end (with --start).")
-    public.add_argument("--max-pages", type=int, default=10)
+    public.add_argument(
+        "--max-pages", type=int, default=100,
+        help="Maximum OpenDota pages to scan (default: %(default)s).",
+    )
     args = parser.parse_args()
 
     try:

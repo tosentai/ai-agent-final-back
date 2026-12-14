@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from draft_coach.data.imports import import_public, parse_match
+from draft_coach.data.imports import ANONYMOUS_PAGE_DELAY_SECONDS, import_public, parse_match
 from draft_coach.models import Draft
 from draft_coach.models.match import Match
 from draft_coach.models.statistics import Counts
@@ -21,8 +21,10 @@ ROW = {
 }
 
 
-def test_paged_import_counts_direction_and_is_repeatable(demo_store):
+def test_paged_import_counts_direction_and_is_repeatable(demo_store, monkeypatch):
     cursors = []
+    delays = []
+    monkeypatch.setattr("draft_coach.data.imports.sleep", delays.append)
 
     def respond(request):
         cursor = request.url.params.get("less_than_match_id")
@@ -42,6 +44,7 @@ def test_paged_import_counts_direction_and_is_repeatable(demo_store):
         second = import_public(demo_store, client, START, END, 2)
         second_snapshot = demo_store.snapshot(draft)
     assert cursors == [None, "99", None, "99"]
+    assert delays == [ANONYMOUS_PAGE_DELAY_SECONDS] * 2
     assert first.unique_match_count == second.unique_match_count == 2
     assert not first.demo
     assert first_snapshot.version == second_snapshot.version
@@ -81,7 +84,7 @@ def test_failed_later_page_preserves_previous_dataset(demo_store, monkeypatch):
         with pytest.raises(httpx.HTTPStatusError):
             import_public(demo_store, client, START, END, 2)
     assert demo_store.dataset() == previous
-    assert delays == [2, 2]
+    assert delays == [ANONYMOUS_PAGE_DELAY_SECONDS, 2, 2]
 
 
 def test_timeout_retries_then_succeeds(demo_store, monkeypatch):
@@ -117,3 +120,17 @@ def test_optional_open_dota_key_is_sent_as_a_header(demo_store):
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         result = import_public(demo_store, client, START, END, 1, api_key="fixture-key")
         assert result.source == "opendota"
+
+
+def test_rate_limit_retry_honors_one_minute_retry_after(demo_store, monkeypatch):
+    delays = []
+    monkeypatch.setattr("draft_coach.data.imports.sleep", delays.append)
+
+    def respond(request):
+        if not delays:
+            return httpx.Response(429, headers={"Retry-After": "60"})
+        return httpx.Response(200, json=[ROW])
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        assert import_public(demo_store, client, START, END, 1).unique_match_count == 1
+    assert delays == [60]

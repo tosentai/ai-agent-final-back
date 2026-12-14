@@ -10,7 +10,7 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 cp -n .env.example .env
 python -m draft_coach.cli sync-heroes
-python -m draft_coach.cli import-opendota --days 7 --max-pages 24
+python -m draft_coach.cli import-opendota --days 7
 python -m uvicorn draft_coach.api:app --reload
 ```
 
