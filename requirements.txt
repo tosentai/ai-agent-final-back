@@ -1,0 +1,6 @@
+fastapi>=0.115,<1
+pydantic>=2.10,<3
+uvicorn>=0.34,<1
+httpx>=0.28,<1
+openai>=1.66,<3
+python-dotenv>=1,<2
