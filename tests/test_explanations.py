@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
 from draft_coach.api import create_app
-from draft_coach.services.explanations import Explainer, LLM_DEADLINE_SECONDS
+from draft_coach.services.explanations import Explainer, LLM_DEADLINE_SECONDS, NEMOTRON_NANO_OMNI
 
 
 def completion_response(candidates, kind):
@@ -50,9 +50,9 @@ def provider_client(handler):
 
 
 @contextmanager
-def app_with_provider(settings, handler):
+def app_with_provider(settings, handler, model="openrouter/free"):
     provider = provider_client(handler)
-    with TestClient(create_app(settings, explainer=Explainer("", "openrouter/free", provider))) as client:
+    with TestClient(create_app(settings, explainer=Explainer("", model, provider))) as client:
         try:
             yield client
         finally:
@@ -84,9 +84,16 @@ def provider_response(request, kind="valid"):
     assert len(payload["candidates"]) == 3
     assert all(candidate["hero_name"] and all(pair["other_hero_name"] for pair in candidate["evidence"])
                for candidate in payload["candidates"])
-    assert body["model"] == "openrouter/free"
-    assert body["response_format"]["type"] == "json_schema"
+    if body["model"] == f"{NEMOTRON_NANO_OMNI}:free":
+        assert "response_format" not in body
+        assert body["reasoning"] == {"enabled": False}
+        assert "compact JSON array" in body["messages"][0]["content"]
+    else:
+        assert body["model"] == "openrouter/free"
+        assert body["response_format"]["type"] == "json_schema"
     content = completion_response(payload["candidates"], kind)
+    if body["model"] == f"{NEMOTRON_NANO_OMNI}:free" and kind == "valid":
+        content = json.dumps(json.loads(content)["explanations"])
     assert body["max_tokens"] == 600
     assert body["stream"] is True
     assert body["provider"] == {"allow_fallbacks": False}
@@ -254,3 +261,41 @@ def test_template_names_and_sample_boundaries():
 
     hero.evidence[0].games = 30
     assert "limited" not in template(hero, names)
+
+
+def test_nemotron_uses_plain_json_with_reasoning_disabled(client, settings, draft_payload):
+    with app_with_provider(settings, provider_response, f"{NEMOTRON_NANO_OMNI}:free") as with_key:
+        response = with_key.post("/draft/recommendations", json=draft_payload)
+
+    assert response.status_code == 200
+    result = response.json()
+    assert all(hero["explanation_source"] == "llm" for hero in result["recommendations"])
+    assert scoring_fields(result) == scoring_fields(
+        client.post("/draft/recommendations", json=draft_payload).json()
+    )
+
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    ("length", "completion_token_limit"),
+    ("invalid_json", "invalid_json"),
+    ("wrong_reference", "unknown_evidence_reference"),
+    ("wrong_hero", "unknown_candidate"),
+    ("missing_hero", "missing_candidate"),
+    ("wrong_language", "non_english_explanation"),
+])
+def test_fallback_logs_precise_reason(settings, draft_payload, demo_store, caplog, failure, reason):
+    def respond(request):
+        if failure == "length":
+            chunk = {"choices": [{"delta": {"reasoning": "thinking"}, "finish_reason": "length"}]}
+            return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                                  text=f"data: {json.dumps(chunk)}\n\n")
+        return provider_response(request, failure)
+
+    caplog.set_level(logging.INFO, logger="uvicorn.error.creepstat")
+    with app_with_provider(settings, respond) as with_key:
+        response = with_key.post("/draft/recommendations", json=draft_payload)
+
+    assert response.status_code == 200
+    assert all(hero["explanation_source"] == "template" for hero in response.json()["recommendations"])
+    assert f"reason={reason} explanation_source=template" in caplog.text
+    assert "test-key" not in caplog.text

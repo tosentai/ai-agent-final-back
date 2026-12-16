@@ -8,13 +8,14 @@ from typing import Annotated, Optional
 
 import httpx
 from openai import APIStatusError, APITimeoutError, AsyncOpenAI, OpenAIError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..models.draft import Draft
 from ..models.hero import HeroId
 from ..models.recommendation import RankedHero, RankingMode, Recommendation
 
-PROMPT_VERSION = "2"
+PROMPT_VERSION = "3"
+NEMOTRON_NANO_OMNI = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 SMALL_SAMPLE_GAMES = 30
 CACHE_SIZE = 256
 LLM_DEADLINE_SECONDS = 8.0
@@ -31,6 +32,9 @@ SYSTEM_PROMPT = (
     "positions, ranks, tactics, or causation. Do not invent facts."
 )
 
+
+class InvalidExplanation(ValueError):
+    pass
 
 
 class Explanation(BaseModel):
@@ -125,7 +129,7 @@ class Explainer:
                     cached = await asyncio.wait_for(self.request(mode, ranked, hero_names), LLM_DEADLINE_SECONDS)
                     if perf_counter() - started >= LLM_DEADLINE_SECONDS:
                         raise asyncio.TimeoutError
-                    reason = "success" if cached else "invalid_response"
+                    reason = "success" if cached else "no_response"
                 except (asyncio.TimeoutError, APITimeoutError, httpx.TimeoutException):
                     cached, reason = None, "timeout"
                 except APIStatusError as error:
@@ -133,8 +137,10 @@ class Explainer:
                     reason = "rate_limit" if error.status_code == 429 else f"provider_http_{error.status_code}"
                 except (OpenAIError, httpx.HTTPError):
                     cached, reason = None, "provider_error"
+                except InvalidExplanation as error:
+                    cached, reason = None, str(error)
                 except ValueError:
-                    cached, reason = None, "invalid_response"
+                    cached, reason = None, "malformed_stream"
                 duration_ms = (perf_counter() - started) * 1000
 
             if cached is not None:
@@ -174,23 +180,51 @@ class Explainer:
                 for hero in ranked
             ],
         }
-        stream = await self.client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(payload)},
-            ],
-            response_format={
+        prompt = SYSTEM_PROMPT
+        extra_body = {"provider": {"allow_fallbacks": False}}
+        response_options = {
+            "response_format": {
                 "type": "json_schema",
                 "json_schema": {
                     "name": "draft_explanations",
                     "strict": True,
                     "schema": ExplanationBatch.model_json_schema(),
                 },
-            },
+            }
+        }
+        is_nemotron = self.model.removesuffix(":free") == NEMOTRON_NANO_OMNI
+        if is_nemotron:
+            extra_body["reasoning"] = {"enabled": False}
+            response_options = {}
+            skeleton = []
+            for candidate in payload["candidates"]:
+                pair = max(candidate["evidence"], key=lambda item: abs(item["adjusted_delta"]))
+                candidate["evidence"] = [pair]
+                skeleton.append({
+                    "hero_id": candidate["hero_id"],
+                    "text": "",
+                    "evidence_ids": [pair["id"]],
+                })
+            prompt = (
+                "Fill in each text field in this compact JSON array and return the entire "
+                "array with all items, in order, without markdown. Keep all IDs. "
+                "In one short English sentence per hero, name the paired hero and describe "
+                "whether the observed win rate against or alongside them was above, below, "
+                'or equal to baseline. Say "small sample" for fewer than 30 games. '
+                "Use only supplied facts. Do not predict outcomes or make claims about "
+                "abilities, lanes, or tactics. Output shape: " + json.dumps(skeleton, separators=(",", ":"))
+            )
+
+        stream = await self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": json.dumps(payload)},
+            ],
             stream=True,
             max_tokens=MAX_COMPLETION_TOKENS,
-            extra_body={"provider": {"allow_fallbacks": False}},
+            extra_body=extra_body,
+            **response_options,
         )
         parts = []
         total_chars = 0
@@ -202,34 +236,67 @@ class Explainer:
                     continue
                 choice = choices[0]
                 if choice is None:
-                    return None
+                    raise InvalidExplanation("invalid_stream_choice")
                 content = getattr(getattr(choice, "delta", None), "content", None)
                 if isinstance(content, str) and content:
                     total_chars += len(content)
                     if total_chars > MAX_EXPLANATION_CHARS:
-                        return None
+                        raise InvalidExplanation("content_too_large")
                     parts.append(content)
                 finish_reason = getattr(choice, "finish_reason", None)
                 if finish_reason is not None:
                     break
 
-        if finish_reason != "stop" or not parts:
-            return None
-        batch = ExplanationBatch.model_validate_json("".join(parts))
+        if finish_reason == "length":
+            raise InvalidExplanation("completion_token_limit")
+        if finish_reason is None:
+            raise InvalidExplanation("missing_finish_reason")
+        if finish_reason != "stop":
+            raise InvalidExplanation("unexpected_finish_reason")
+        content = "".join(parts)
+        if not content.strip():
+            raise InvalidExplanation("empty_content")
+        try:
+            document = json.loads(content)
+        except json.JSONDecodeError as error:
+            raise InvalidExplanation("invalid_json") from error
+        if is_nemotron and isinstance(document, list):
+            document = {"explanations": document}
+        try:
+            batch = ExplanationBatch.model_validate(document)
+        except ValidationError as error:
+            raise InvalidExplanation("invalid_explanation_schema") from error
 
-        allowed = {hero.hero_id: {item.id for item in hero.evidence} for hero in ranked}
+        allowed = {
+            candidate["hero_id"]: {pair["id"] for pair in candidate["evidence"]}
+            for candidate in payload["candidates"]
+        }
+        small_sample_ids = {
+            pair["id"]
+            for candidate in payload["candidates"]
+            for pair in candidate["evidence"]
+            if pair["games"] < SMALL_SAMPLE_GAMES
+        }
         explanations = {}
         for item in batch.explanations:
             references = set(item.evidence_ids)
             explanation = item.text.strip()
+            if item.hero_id not in allowed:
+                raise InvalidExplanation("unknown_candidate")
+            if item.hero_id in explanations:
+                raise InvalidExplanation("duplicate_candidate")
+            if not references <= allowed[item.hero_id]:
+                raise InvalidExplanation("unknown_evidence_reference")
+            if len(references) != len(item.evidence_ids):
+                raise InvalidExplanation("duplicate_evidence_reference")
+            if not re.search(r"[A-Za-z]", explanation) or re.search(r"[А-Яа-яЁёІіЇїЄєҐґ]", explanation):
+                raise InvalidExplanation("non_english_explanation")
             if (
-                item.hero_id not in allowed
-                or item.hero_id in explanations
-                or not references <= allowed[item.hero_id]
-                or len(references) != len(item.evidence_ids)
-                or not re.search(r"[A-Za-z]", explanation)
-                or re.search(r"[А-Яа-яЁёІіЇїЄєҐґ]", explanation)
+                is_nemotron and references & small_sample_ids
+                and not re.search(r"\b(?:small|limited) sample\b", explanation, re.IGNORECASE)
             ):
-                return None
+                explanation = explanation.rstrip(".") + ". Small pair sample."
             explanations[item.hero_id] = explanation
-        return explanations if explanations.keys() == allowed.keys() else None
+        if explanations.keys() != allowed.keys():
+            raise InvalidExplanation("missing_candidate")
+        return explanations
