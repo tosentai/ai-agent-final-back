@@ -14,23 +14,25 @@ from ..models.draft import Draft
 from ..models.hero import HeroId
 from ..models.recommendation import RankedHero, RankingMode, Recommendation
 
-PROMPT_VERSION = "3"
+PROMPT_VERSION = "4"
 NEMOTRON_NANO_OMNI = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 SMALL_SAMPLE_GAMES = 30
 CACHE_SIZE = 256
 LLM_DEADLINE_SECONDS = 8.0
-MAX_COMPLETION_TOKENS = 600
+MAX_COMPLETION_TOKENS = 800
 MAX_EXPLANATION_CHARS = 8192
 logger = logging.getLogger("uvicorn.error").getChild("creepstat")
 SYSTEM_PROMPT = (
-    "Write one concise English explanation per candidate using only its supplied evidence. "
-    "Name relevant heroes and identify the strongest observed favorable or unfavorable "
-    "matchups and synergies, comparing pair win rates with the candidate's baseline. "
-    "Acknowledge limited samples when citing pairs with fewer than 30 games. "
-    "List the evidence IDs used in evidence_ids. Do not include IDs in prose. "
-    "Describe observed tendencies, not predictions or claims about abilities, lanes, "
-    "positions, ranks, tactics, or causation. Do not invent facts."
+    "Write 3–4 meaningful sentences, approximately 45–70 words, in English per candidate. "
+    "Explain the recommendation using its rank and observed evidence. Discuss the strongest "
+    "relevant positive synergies, favorable matchups and unfavorable interactions when present. "
+    "Compare pair win rates with the candidate baseline and acknowledge samples under 30 games. "
+    "Use natural esports analyst commentary, not a mechanical list of statistics. "
+    "Cite only supplied evidence IDs in evidence_ids, never in prose. "
+    "Use only supplied facts; do not invent mechanics, lane or position statistics, tactics, "
+    "causal claims or predicted match outcomes."
 )
+
 
 
 class InvalidExplanation(ValueError):
@@ -41,7 +43,7 @@ class Explanation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     hero_id: HeroId
-    text: Annotated[str, Field(min_length=1, max_length=280)]
+    text: Annotated[str, Field(min_length=1, max_length=700)]
     evidence_ids: Annotated[list[str], Field(min_length=1)]
 
 
@@ -173,11 +175,13 @@ class Explainer:
                 {
                     "hero_id": hero.hero_id,
                     "hero_name": hero_names[hero.hero_id],
+                    "rank": index + 1,
+                    "score": hero.score,
                     "baseline_win_rate": hero.baseline_win_rate,
                     "evidence": [{**item.model_dump(), "other_hero_name": hero_names[item.other_hero_id]}
                                  for item in hero.evidence],
                 }
-                for hero in ranked
+                for index, hero in enumerate(ranked)
             ],
         }
         prompt = SYSTEM_PROMPT
@@ -196,23 +200,17 @@ class Explainer:
         if is_nemotron:
             extra_body["reasoning"] = {"enabled": False}
             response_options = {}
-            skeleton = []
-            for candidate in payload["candidates"]:
-                pair = max(candidate["evidence"], key=lambda item: abs(item["adjusted_delta"]))
-                candidate["evidence"] = [pair]
-                skeleton.append({
-                    "hero_id": candidate["hero_id"],
-                    "text": "",
-                    "evidence_ids": [pair["id"]],
-                })
+            skeleton = [
+                {"hero_id": candidate["hero_id"], "text": "", "evidence_ids": []}
+                for candidate in payload["candidates"]
+            ]
             prompt = (
-                "Fill in each text field in this compact JSON array and return the entire "
-                "array with all items, in order, without markdown. Keep all IDs. "
-                "In one short English sentence per hero, name the paired hero and describe "
-                "whether the observed win rate against or alongside them was above, below, "
-                'or equal to baseline. Say "small sample" for fewer than 30 games. '
-                "Use only supplied facts. Do not predict outcomes or make claims about "
-                "abilities, lanes, or tactics. Output shape: " + json.dumps(skeleton, separators=(",", ":"))
+                SYSTEM_PROMPT + " Fill in each text and evidence_ids field in this JSON array. "
+                "Each text MUST contain 3 to 4 sentences and 45 to 70 words. Explain the rank, "
+                "then discuss two or more supplied pair interactions when available. "
+                "Return every item in order, without markdown. Include the IDs for all pairs "
+                "discussed. Keep hero IDs unchanged. Output shape: "
+                + json.dumps(skeleton, separators=(",", ":"))
             )
 
         stream = await self.client.chat.completions.create(

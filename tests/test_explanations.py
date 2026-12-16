@@ -87,14 +87,14 @@ def provider_response(request, kind="valid"):
     if body["model"] == f"{NEMOTRON_NANO_OMNI}:free":
         assert "response_format" not in body
         assert body["reasoning"] == {"enabled": False}
-        assert "compact JSON array" in body["messages"][0]["content"]
+        assert "JSON array" in body["messages"][0]["content"]
     else:
         assert body["model"] == "openrouter/free"
         assert body["response_format"]["type"] == "json_schema"
     content = completion_response(payload["candidates"], kind)
     if body["model"] == f"{NEMOTRON_NANO_OMNI}:free" and kind == "valid":
         content = json.dumps(json.loads(content)["explanations"])
-    assert body["max_tokens"] == 600
+    assert body["max_tokens"] == 800
     assert body["stream"] is True
     assert body["provider"] == {"allow_fallbacks": False}
     chunks = [
@@ -299,3 +299,24 @@ def test_fallback_logs_precise_reason(settings, draft_payload, demo_store, caplo
     assert all(hero["explanation_source"] == "template" for hero in response.json()["recommendations"])
     assert f"reason={reason} explanation_source=template" in caplog.text
     assert "test-key" not in caplog.text
+
+
+def test_nemotron_receives_rank_and_all_draft_evidence(settings, draft_payload, demo_store):
+    seen = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        payload = json.loads(body["messages"][1]["content"])
+        seen.extend(payload["candidates"])
+        assert "3 to 4 sentences" in body["messages"][0]["content"]
+        assert body["reasoning"] == {"enabled": False}
+        return provider_response(request)
+
+    with app_with_provider(settings, respond, f"{NEMOTRON_NANO_OMNI}:free") as client:
+        response = client.post("/draft/recommendations", json=draft_payload)
+
+    assert response.status_code == 200
+    assert all(item["explanation_source"] == "llm" for item in response.json()["recommendations"])
+    assert [candidate["rank"] for candidate in seen] == [1, 2, 3]
+    assert all({pair["type"] for pair in candidate["evidence"]} == {"matchup", "synergy"}
+               for candidate in seen)
