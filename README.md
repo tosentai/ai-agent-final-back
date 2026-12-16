@@ -56,7 +56,7 @@ Catalog sync upserts the [dotaconstants hero catalog](https://github.com/odota/d
 
 For each observed opponent or teammate pair, the ranker computes `(pair win rate - hero baseline) × games / (games + SHRINKAGE_GAMES)`. It averages matchup and synergy evidence separately. When both components are present, the score uses 60% matchup and 40% synergy. With one component, it uses that component at full weight. Across all modes, the underlying statistics cover the whole match. Position identifies the player's pool.
 
-OpenRouter receives one structured request for the top recommendations when each has pair evidence. Ranking and evidence are computed locally. The server validates the response against the selected heroes and their evidence IDs. Successful replies are cached in the API process by normalized draft, dataset version, model, shrinkage setting, and prompt version. Missing credentials, insufficient evidence, timeouts, rate limits, and invalid provider replies use deterministic Ukrainian templates.
+OpenRouter receives one structured request for the top recommendations when each has pair evidence. Ranking and evidence are computed locally. The server validates the response against the selected heroes and their evidence IDs. Successful replies are cached in the API process by normalized draft, dataset version, model, shrinkage setting, and prompt version. The backend allows up to eight seconds for routing, streamed generation, and validation, with a 600-token output budget and no retries. Missing credentials, insufficient evidence, timeouts, rate limits, and invalid provider replies use deterministic Ukrainian templates.
 
 ## Backend structure
 

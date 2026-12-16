@@ -34,12 +34,12 @@ DRAFT_EXAMPLES = {
         },
     },
 )
-def recommendations(
+async def recommendations(
     draft: Annotated[Draft, Body(openapi_examples=DRAFT_EXAMPLES)],
     service: RecommendationDependency,
 ) -> DraftResult:
     try:
-        return service.recommend(draft)
+        return await service.recommend(draft)
     except UnknownHeroes as error:
         raise invalid_heroes(draft, error.ids) from error
     except DatasetUnavailableError as error:

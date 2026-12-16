@@ -1,11 +1,14 @@
+import asyncio
 import json
+import logging
 import re
 from collections import OrderedDict
-from threading import Lock
+from time import perf_counter
 from typing import Annotated, Optional
 
-from openai import OpenAI, OpenAIError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+import httpx
+from openai import APIStatusError, APITimeoutError, AsyncOpenAI, OpenAIError
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..models.draft import Draft
 from ..models.hero import HeroId
@@ -13,6 +16,10 @@ from ..models.recommendation import RankedHero, RankingMode, Recommendation
 
 PROMPT_VERSION = "1"
 CACHE_SIZE = 256
+LLM_DEADLINE_SECONDS = 8.0
+MAX_COMPLETION_TOKENS = 600
+MAX_EXPLANATION_CHARS = 8192
+logger = logging.getLogger("uvicorn.error").getChild("creepstat")
 SYSTEM_PROMPT = (
     "Write one short Ukrainian explanation for each supplied hero. "
     "Use only that hero's evidence, and list the IDs you used in evidence_ids. "
@@ -53,27 +60,26 @@ def template(hero: RankedHero) -> str:
 
 
 class Explainer:
-    def __init__(self, key: str, model: str, client: Optional[OpenAI] = None):
+    def __init__(self, key: str, model: str, client: Optional[AsyncOpenAI] = None):
         self.model = model
         self.client = client
         if self.client is None and key:
-            self.client = OpenAI(
+            self.client = AsyncOpenAI(
                 api_key=key,
                 base_url="https://openrouter.ai/api/v1",
-                timeout=8.0,
+                timeout=LLM_DEADLINE_SECONDS,
                 max_retries=0,
             )
         self.cache: OrderedDict[tuple, dict[int, str]] = OrderedDict()
-        self.lock = Lock()
 
-    def __enter__(self) -> "Explainer":
+    async def __aenter__(self) -> "Explainer":
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback) -> None:
+    async def __aexit__(self, exc_type, exc_value, traceback) -> None:
         if self.client is not None:
-            self.client.close()
+            await self.client.close()
 
-    def explain(
+    async def explain(
         self,
         draft: Draft,
         version: str,
@@ -82,25 +88,46 @@ class Explainer:
         shrinkage_games: int,
     ) -> list[Recommendation]:
         explanations = {}
+        reason = "disabled" if self.client is None else "insufficient_evidence"
+        duration_ms = 0.0
         if self.client is not None and ranked and all(hero.evidence for hero in ranked):
             key = (
                 version, self.model, PROMPT_VERSION, shrinkage_games, draft.position,
                 tuple(sorted(draft.hero_pool)), tuple(sorted(draft.ally_picks)),
                 tuple(sorted(draft.enemy_picks)), tuple(sorted(draft.bans)),
             )
-            with self.lock:
-                cached = self.cache.get(key)
-                if cached is not None:
-                    self.cache.move_to_end(key)
-            if cached is None:
-                cached = self.request(mode, ranked)
-                if cached is not None:
-                    with self.lock:
-                        self.cache[key] = cached
-                        self.cache.move_to_end(key)
-                        if len(self.cache) > CACHE_SIZE:
-                            self.cache.popitem(last=False)
-            explanations = cached or {}
+            cached = self.cache.get(key)
+            if cached is not None:
+                reason = "cache_hit"
+            else:
+                started = perf_counter()
+                try:
+                    cached = await asyncio.wait_for(self.request(mode, ranked), LLM_DEADLINE_SECONDS)
+                    if perf_counter() - started >= LLM_DEADLINE_SECONDS:
+                        raise asyncio.TimeoutError
+                    reason = "success" if cached else "invalid_response"
+                except (asyncio.TimeoutError, APITimeoutError, httpx.TimeoutException):
+                    cached, reason = None, "timeout"
+                except APIStatusError as error:
+                    cached = None
+                    reason = "rate_limit" if error.status_code == 429 else f"provider_http_{error.status_code}"
+                except (OpenAIError, httpx.HTTPError):
+                    cached, reason = None, "provider_error"
+                except ValueError:
+                    cached, reason = None, "invalid_response"
+                duration_ms = (perf_counter() - started) * 1000
+
+            if cached is not None:
+                self.cache[key] = cached
+                self.cache.move_to_end(key)
+                if len(self.cache) > CACHE_SIZE:
+                    self.cache.popitem(last=False)
+                explanations = cached
+
+        logger.info(
+            "draft_explanations model=%r llm_duration_ms=%.1f reason=%s explanation_source=%s",
+            self.model, duration_ms, reason, "llm" if explanations else "template",
+        )
 
         return [
             Recommendation(
@@ -111,7 +138,7 @@ class Explainer:
             for hero in ranked
         ]
 
-    def request(self, mode: RankingMode, ranked: list[RankedHero]) -> Optional[dict[int, str]]:
+    async def request(self, mode: RankingMode, ranked: list[RankedHero]) -> Optional[dict[int, str]]:
         if self.client is None:
             return None
         payload = {
@@ -125,32 +152,48 @@ class Explainer:
                 for hero in ranked
             ],
         }
-        try:
-            result = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": json.dumps(payload)},
-                ],
-                response_format={
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": "draft_explanations",
-                        "strict": True,
-                        "schema": ExplanationBatch.model_json_schema(),
-                    },
+        stream = await self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(payload)},
+            ],
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "draft_explanations",
+                    "strict": True,
+                    "schema": ExplanationBatch.model_json_schema(),
                 },
-            )
-            choices = getattr(result, "choices", None)
-            if not isinstance(choices, list) or not choices:
-                return None
-            message = getattr(choices[0], "message", None)
-            content = getattr(message, "content", None)
-            if not isinstance(content, str) or not content:
-                return None
-            batch = ExplanationBatch.model_validate_json(content)
-        except (OpenAIError, ValidationError):
+            },
+            stream=True,
+            max_tokens=MAX_COMPLETION_TOKENS,
+            extra_body={"provider": {"allow_fallbacks": False}},
+        )
+        parts = []
+        total_chars = 0
+        finish_reason = None
+        async with stream:
+            async for chunk in stream:
+                choices = getattr(chunk, "choices", None)
+                if not isinstance(choices, list) or not choices:
+                    continue
+                choice = choices[0]
+                if choice is None:
+                    return None
+                content = getattr(getattr(choice, "delta", None), "content", None)
+                if isinstance(content, str) and content:
+                    total_chars += len(content)
+                    if total_chars > MAX_EXPLANATION_CHARS:
+                        return None
+                    parts.append(content)
+                finish_reason = getattr(choice, "finish_reason", None)
+                if finish_reason is not None:
+                    break
+
+        if finish_reason != "stop" or not parts:
             return None
+        batch = ExplanationBatch.model_validate_json("".join(parts))
 
         allowed = {hero.hero_id: {item.id for item in hero.evidence} for hero in ranked}
         explanations = {}

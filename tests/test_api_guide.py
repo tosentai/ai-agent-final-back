@@ -6,8 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from draft_coach.api import create_app
-from draft_coach.services.explanations import Explainer
-from test_explanations import provider_client, provider_response
+from test_explanations import app_with_provider, provider_response
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs" / "API.md"
 RECOMMENDATIONS = "/draft/recommendations"
@@ -44,9 +43,7 @@ def test_api_guide_matches_demo_and_provider_paths(examples, client, settings):
         ("valid", "Draft ranking with generated explanations"),
         ("rate_limit", "Template fallback"),
     ]:
-        with provider_client(lambda req: provider_response(req, failure)) as provider, TestClient(
-            create_app(settings, explainer=Explainer("test-key", "openrouter/free", client=provider))
-        ) as with_provider:
+        with app_with_provider(settings, lambda req: provider_response(req, failure)) as with_provider:
             response = with_provider.post(RECOMMENDATIONS, json=examples["Demo request"])
             assert_response(response, 200, examples[label])
 

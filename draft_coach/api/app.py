@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import AsyncIterator, Optional
 
 from fastapi import FastAPI
@@ -21,13 +21,12 @@ def create_app(
         store = Store(settings.database_path)
         store.initialize()
 
-        # An injected explainer remains owned by its caller.
-        explainer_context = (
-            nullcontext(explainer)
-            if explainer is not None
-            else Explainer(settings.openrouter_key, settings.openrouter_model)
-        )
-        with explainer_context as active_explainer:
+        async with AsyncExitStack() as stack:
+            active_explainer = explainer
+            if active_explainer is None:
+                active_explainer = await stack.enter_async_context(
+                    Explainer(settings.openrouter_key, settings.openrouter_model)
+                )
             app.state.store = store
             app.state.recommendation_service = RecommendationService(
                 store, active_explainer, shrinkage_games=settings.shrinkage_games

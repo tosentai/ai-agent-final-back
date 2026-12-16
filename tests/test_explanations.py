@@ -1,13 +1,18 @@
+import asyncio
 import json
+import logging
+from contextlib import contextmanager
 from dataclasses import replace
+from threading import Event
+from time import perf_counter
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from openai import OpenAI
+from openai import AsyncOpenAI
 
 from draft_coach.api import create_app
-from draft_coach.services.explanations import Explainer
+from draft_coach.services.explanations import Explainer, LLM_DEADLINE_SECONDS
 
 
 def completion_response(candidates, kind):
@@ -37,21 +42,42 @@ def completion_response(candidates, kind):
 
 
 def provider_client(handler):
-    return OpenAI(
+    return AsyncOpenAI(
         api_key="test-key",
         base_url="https://openrouter.ai/api/v1",
         max_retries=0,
-        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
+
+
+@contextmanager
+def app_with_provider(settings, handler):
+    provider = provider_client(handler)
+    with TestClient(create_app(settings, explainer=Explainer("", "openrouter/free", provider))) as client:
+        try:
+            yield client
+        finally:
+            client.portal.call(provider.close)
 
 
 def provider_response(request, kind="valid"):
     if kind == "rate_limit":
         return httpx.Response(429, json={"error": {"message": "Rate limit"}})
+    if kind == "provider_error":
+        return httpx.Response(502, json={"error": {"message": "Provider unavailable"}})
     if kind == "timeout":
         raise httpx.ReadTimeout("Timed out", request=request)
+    if kind == "disconnect":
+        class DisconnectedStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b": OPENROUTER PROCESSING\n\n"
+                raise httpx.ReadError("Connection closed", request=request)
+
+        return httpx.Response(200, stream=DisconnectedStream(),
+                              headers={"Content-Type": "text/event-stream"})
     if kind == "invalid_envelope":
-        return httpx.Response(200, json={"choices": [None]})
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                              text='data: {"choices":[null]}\n\n')
     body = json.loads(request.content)
     payload = json.loads(body["messages"][1]["content"])
     assert set(payload) == {"candidates", "ranking_mode"}
@@ -60,11 +86,18 @@ def provider_response(request, kind="valid"):
     assert body["model"] == "openrouter/free"
     assert body["response_format"]["type"] == "json_schema"
     content = completion_response(payload["candidates"], kind)
-    return httpx.Response(200, json={
-        "id": "example", "created": 1, "model": "openrouter/free", "object": "chat.completion",
-        "choices": [{"index": 0, "message": {"role": "assistant", "content": content},
-                     "finish_reason": "stop"}],
-    })
+    assert body["max_tokens"] == 600
+    assert body["stream"] is True
+    assert body["provider"] == {"allow_fallbacks": False}
+    chunks = [
+        {"choices": [{"index": 0, "delta": {"content": part}, "finish_reason": None}]}
+        for part in (content[:len(content) // 2], content[len(content) // 2:])
+    ]
+    chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+    events = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                          text=events + "data: [DONE]\n\n")
+
 
 
 def scoring_fields(result):
@@ -96,7 +129,7 @@ def test_verified_explanations_leave_ranking_untouched_and_cache_normalized_draf
         }
         return provider_client(respond)
 
-    monkeypatch.setattr("draft_coach.services.explanations.OpenAI", openrouter_sdk)
+    monkeypatch.setattr("draft_coach.services.explanations.AsyncOpenAI", openrouter_sdk)
     with TestClient(create_app(replace(settings, openrouter_key="test-key"))) as with_key:
         result = with_key.post("/draft/recommendations", json=draft_payload).json()
         reordered = {key: list(reversed(value)) if isinstance(value, list) else value
@@ -108,8 +141,8 @@ def test_verified_explanations_leave_ranking_untouched_and_cache_normalized_draf
 
 
 @pytest.mark.parametrize("failure", [
-    "rate_limit", "timeout", "wrong_reference", "wrong_hero", "missing_hero", "invalid_json",
-    "invalid_envelope",
+    "rate_limit", "provider_error", "timeout", "wrong_reference", "wrong_hero", "missing_hero", "invalid_json",
+    "invalid_envelope", "disconnect",
 ])
 def test_provider_failure_falls_back_without_caching_failure(
     client, settings, draft_payload, failure,
@@ -119,9 +152,7 @@ def test_provider_failure_falls_back_without_caching_failure(
     def respond(request):
         return provider_response(request, next(outcomes))
 
-    with provider_client(respond) as provider, TestClient(
-        create_app(settings, explainer=Explainer("test-key", "openrouter/free", client=provider))
-    ) as with_key:
+    with app_with_provider(settings, respond) as with_key:
         fallback = with_key.post("/draft/recommendations", json=draft_payload).json()
         assert fallback == client.post("/draft/recommendations", json=draft_payload).json()
         retried = with_key.post("/draft/recommendations", json=draft_payload).json()
@@ -132,12 +163,68 @@ def test_insufficient_evidence_skips_provider(settings, draft_payload, demo_stor
     def respond(request):
         pytest.fail("The provider must be skipped for baseline rankings.")
 
-    with provider_client(respond) as provider, TestClient(
-        create_app(settings, explainer=Explainer("test-key", "openrouter/free", client=provider))
-    ) as with_key:
+    with app_with_provider(settings, respond) as with_key:
         response = with_key.post("/draft/recommendations", json={
             **draft_payload, "ally_picks": [], "enemy_picks": [],
         })
         assert response.status_code == 200
         assert all(hero["explanation_source"] == "template"
                    for hero in response.json()["recommendations"])
+
+
+def test_deadline_cancels_keepalive_stream_and_returns_template(client, settings, draft_payload, caplog):
+    closed = Event()
+    calls = []
+
+    class KeepaliveStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(100):
+                yield b": OPENROUTER PROCESSING\n\n"
+                await asyncio.sleep(0.1)
+            pytest.fail("The client should cancel before the provider finishes.")
+
+        async def aclose(self):
+            closed.set()
+
+    def respond(request):
+        calls.append(request.url)
+        if len(calls) == 1:
+            return httpx.Response(200, stream=KeepaliveStream(),
+                                  headers={"Content-Type": "text/event-stream"})
+        return provider_response(request)
+
+    caplog.set_level(logging.INFO, logger="uvicorn.error.creepstat")
+    baseline = client.post("/draft/recommendations", json=draft_payload).json()
+    with app_with_provider(settings, respond) as with_key:
+        started = perf_counter()
+        fallback = with_key.post("/draft/recommendations", json=draft_payload)
+        elapsed = perf_counter() - started
+        assert fallback.status_code == 200
+        assert fallback.json() == baseline
+        assert LLM_DEADLINE_SECONDS - 0.1 <= elapsed < LLM_DEADLINE_SECONDS + 0.75
+        assert closed.is_set()
+        assert len(calls) == 1
+        assert "reason=timeout explanation_source=template" in caplog.text
+        assert "draft_ranking duration_ms=" in caplog.text
+
+        response = with_key.post("/draft/recommendations", json=draft_payload)
+        assert all(hero["explanation_source"] == "llm" for hero in response.json()["recommendations"])
+        assert len(calls) == 2
+
+
+def test_deadline_cancels_provider_routing(client, settings, draft_payload, monkeypatch):
+    monkeypatch.setattr("draft_coach.services.explanations.LLM_DEADLINE_SECONDS", 0.05)
+    cancelled = Event()
+
+    async def respond(_request):
+        try:
+            await asyncio.sleep(10)
+        finally:
+            cancelled.set()
+
+    baseline = client.post("/draft/recommendations", json=draft_payload).json()
+    with app_with_provider(settings, respond) as with_key:
+        started = perf_counter()
+        assert with_key.post("/draft/recommendations", json=draft_payload).json() == baseline
+        assert perf_counter() - started < 0.75
+        assert cancelled.is_set()
