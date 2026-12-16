@@ -14,19 +14,23 @@ from ..models.draft import Draft
 from ..models.hero import HeroId
 from ..models.recommendation import RankedHero, RankingMode, Recommendation
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
+SMALL_SAMPLE_GAMES = 30
 CACHE_SIZE = 256
 LLM_DEADLINE_SECONDS = 8.0
 MAX_COMPLETION_TOKENS = 600
 MAX_EXPLANATION_CHARS = 8192
 logger = logging.getLogger("uvicorn.error").getChild("creepstat")
 SYSTEM_PROMPT = (
-    "Write one short Ukrainian explanation for each supplied hero. "
-    "Use only that hero's evidence, and list the IDs you used in evidence_ids. "
-    "Do not include IDs or exact numbers in the prose. "
-    "Describe sample-based tendencies without predicting the next match or making claims "
-    "about lanes, roles, ranks, or causation."
+    "Write one concise English explanation per candidate using only its supplied evidence. "
+    "Name relevant heroes and identify the strongest observed favorable or unfavorable "
+    "matchups and synergies, comparing pair win rates with the candidate's baseline. "
+    "Acknowledge limited samples when citing pairs with fewer than 30 games. "
+    "List the evidence IDs used in evidence_ids. Do not include IDs in prose. "
+    "Describe observed tendencies, not predictions or claims about abilities, lanes, "
+    "positions, ranks, tactics, or causation. Do not invent facts."
 )
+
 
 
 class Explanation(BaseModel):
@@ -43,20 +47,34 @@ class ExplanationBatch(BaseModel):
     explanations: Annotated[list[Explanation], Field(min_length=1, max_length=3)]
 
 
-def template(hero: RankedHero) -> str:
+def template(hero: RankedHero, hero_names: dict[int, str]) -> str:
     if hero.baseline_win_rate is None:
-        return "У вибірці немає матчів із цим героєм."
+        return "No matches for this hero are available in the dataset."
     if not hero.evidence:
-        return "Для цього драфту бракує статистики пар. Є загальна частка перемог героя."
-    if hero.score == 0:
-        return "Сумарна оцінка взаємодій у цьому драфті нейтральна."
-    strongest = max(hero.evidence, key=lambda item: abs(item.adjusted_delta))
-    if strongest.type == "matchup":
-        matchup = "проти одного з обраних суперників"
-    else:
-        matchup = "разом з одним із обраних союзників"
-    direction = "вища" if strongest.adjusted_delta > 0 else "нижча"
-    return f"У вибірці частка перемог {matchup} {direction} за загальну частку перемог героя."
+        return "No pair evidence is available for this draft; the ranking uses overall win rate."
+
+    parts = []
+    selected = []
+    for kind in ("matchup", "synergy"):
+        pairs = [item for item in hero.evidence if item.type == kind]
+        if not pairs:
+            continue
+        pair = max(pairs, key=lambda item: abs(item.adjusted_delta))
+        selected.append(pair)
+        name = hero_names[pair.other_hero_id]
+        relation = "against" if kind == "matchup" else "with"
+        direction = (
+            "above" if pair.adjusted_delta > 0
+            else "below" if pair.adjusted_delta < 0
+            else "equal to"
+        )
+        parts.append(f"{relation} {name}, the observed win rate was {direction} baseline")
+
+    text = "; ".join(parts)
+    text = text[0].upper() + text[1:] + "."
+    if any(pair.games < SMALL_SAMPLE_GAMES for pair in selected):
+        text += " Some pair samples are limited (fewer than 30 matches)."
+    return text
 
 
 class Explainer:
@@ -86,6 +104,7 @@ class Explainer:
         mode: RankingMode,
         ranked: list[RankedHero],
         shrinkage_games: int,
+        hero_names: dict[int, str],
     ) -> list[Recommendation]:
         explanations = {}
         reason = "disabled" if self.client is None else "insufficient_evidence"
@@ -95,6 +114,7 @@ class Explainer:
                 version, self.model, PROMPT_VERSION, shrinkage_games, draft.position,
                 tuple(sorted(draft.hero_pool)), tuple(sorted(draft.ally_picks)),
                 tuple(sorted(draft.enemy_picks)), tuple(sorted(draft.bans)),
+                tuple(sorted(hero_names.items())),
             )
             cached = self.cache.get(key)
             if cached is not None:
@@ -102,7 +122,7 @@ class Explainer:
             else:
                 started = perf_counter()
                 try:
-                    cached = await asyncio.wait_for(self.request(mode, ranked), LLM_DEADLINE_SECONDS)
+                    cached = await asyncio.wait_for(self.request(mode, ranked, hero_names), LLM_DEADLINE_SECONDS)
                     if perf_counter() - started >= LLM_DEADLINE_SECONDS:
                         raise asyncio.TimeoutError
                     reason = "success" if cached else "invalid_response"
@@ -132,13 +152,13 @@ class Explainer:
         return [
             Recommendation(
                 **hero.model_dump(),
-                explanation=explanations[hero.hero_id] if hero.hero_id in explanations else template(hero),
+                explanation=explanations[hero.hero_id] if hero.hero_id in explanations else template(hero, hero_names),
                 explanation_source="llm" if hero.hero_id in explanations else "template",
             )
             for hero in ranked
         ]
 
-    async def request(self, mode: RankingMode, ranked: list[RankedHero]) -> Optional[dict[int, str]]:
+    async def request(self, mode: RankingMode, ranked: list[RankedHero], hero_names: dict[int, str]) -> Optional[dict[int, str]]:
         if self.client is None:
             return None
         payload = {
@@ -146,8 +166,10 @@ class Explainer:
             "candidates": [
                 {
                     "hero_id": hero.hero_id,
+                    "hero_name": hero_names[hero.hero_id],
                     "baseline_win_rate": hero.baseline_win_rate,
-                    "evidence": [item.model_dump() for item in hero.evidence],
+                    "evidence": [{**item.model_dump(), "other_hero_name": hero_names[item.other_hero_id]}
+                                 for item in hero.evidence],
                 }
                 for hero in ranked
             ],
@@ -205,8 +227,8 @@ class Explainer:
                 or item.hero_id in explanations
                 or not references <= allowed[item.hero_id]
                 or len(references) != len(item.evidence_ids)
-                or not re.search(r"[А-Яа-яІіЇїЄєҐґ]", explanation)
-                or re.search(r"[0-9ЁёЪъЫыЭэ]", explanation)
+                or not re.search(r"[A-Za-z]", explanation)
+                or re.search(r"[А-Яа-яЁёІіЇїЄєҐґ]", explanation)
             ):
                 return None
             explanations[item.hero_id] = explanation

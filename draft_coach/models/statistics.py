@@ -23,3 +23,4 @@ class Snapshot:
     dataset: Dataset
     version: str
     stats: Statistics
+    hero_names: dict[int, str]

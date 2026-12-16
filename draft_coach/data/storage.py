@@ -130,7 +130,8 @@ class Store:
             current = conn.execute("SELECT version, metadata FROM active_dataset").fetchone()
             if current is None:
                 return None
-            known = {row["id"] for row in conn.execute("SELECT id FROM heroes")}
+            names = {row["id"]: row["name"] for row in conn.execute("SELECT id, name FROM heroes")}
+            known = set(names)
             unavailable = set(draft.ally_picks + draft.enemy_picks + draft.bans)
             unknown = (set(draft.hero_pool) | unavailable) - known
             if unknown:
@@ -161,6 +162,7 @@ class Store:
                 Dataset.model_validate_json(current["metadata"]),
                 current["version"],
                 Statistics(baselines, pairs),
+                {hero_id: names[hero_id] for hero_id in set(draft.hero_pool + draft.ally_picks + draft.enemy_picks)},
             )
 
     def publish(

@@ -18,7 +18,7 @@ Use `http://127.0.0.1:8000` as the API base URL. The [Swagger UI](http://127.0.0
 
 Set `CORS_ORIGINS` in `.env` to the comma-separated frontend origins, including scheme and port and omitting trailing slashes. The example allows `http://localhost:5173` and `http://127.0.0.1:5173`.
 
-Set `OPENROUTER_API_KEY` in the backend's `.env` to enable generated explanations. Create a key in [OpenRouter](https://openrouter.ai/settings/keys). Set `OPENDOTA_API_KEY` if you have an [OpenDota key](https://www.opendota.com/api-keys). Public data import also works without one. The browser sends neither provider key. Restart the API after changing environment values. A blank OpenRouter key enables deterministic Ukrainian template explanations.
+Set `OPENROUTER_API_KEY` in the backend's `.env` to enable generated explanations. Create a key in [OpenRouter](https://openrouter.ai/settings/keys). Set `OPENDOTA_API_KEY` if you have an [OpenDota key](https://www.opendota.com/api-keys). Public data import also works without one. The browser sends neither provider key. Restart the API after changing environment values. A blank OpenRouter key enables deterministic English template explanations.
 
 In Swagger UI, run `GET /dataset` to confirm `source: "opendota"` and `demo: false`. Then open `POST /draft/recommendations`, select **Try it out**, and execute the **Mid hero pool into Luna** example. Statistics and ordering depend on the most recent import. Generated explanations are requested when every recommended hero has pair evidence.
 
@@ -87,7 +87,7 @@ Use JSON integers and IDs from `GET /heroes`. Picks and bans must be mutually ex
 | `score` | number | yes | yes | Draft ranking metric, null without pair evidence |
 | `baseline_win_rate` | number | yes | yes | Overall win rate in [0, 1], null if the hero has zero matches |
 | `baseline_matches` | integer | yes | no | Match count for the hero, including zero |
-| `explanation` | string | yes | no | Short Ukrainian explanation |
+| `explanation` | string | yes | no | Short English explanation grounded in named heroes and observed pair evidence |
 | `explanation_source` | string | yes | no | `llm` or `template` |
 | `evidence` | Evidence[] | yes | no | Pairs used in the hero's score, empty when unavailable |
 
@@ -211,12 +211,44 @@ HTTP 200. Use the demo request above.
       "baseline_win_rate": 0.375,
       "baseline_matches": 8,
       "evidence": [
-        {"id": "matchup:13:6", "type": "matchup", "other_hero_id": 6, "games": 4, "wins": 3, "raw_win_rate": 0.75, "adjusted_delta": 0.04411764705882353},
-        {"id": "matchup:13:26", "type": "matchup", "other_hero_id": 26, "games": 4, "wins": 3, "raw_win_rate": 0.75, "adjusted_delta": 0.04411764705882353},
-        {"id": "synergy:13:2", "type": "synergy", "other_hero_id": 2, "games": 4, "wins": 3, "raw_win_rate": 0.75, "adjusted_delta": 0.04411764705882353},
-        {"id": "synergy:13:5", "type": "synergy", "other_hero_id": 5, "games": 4, "wins": 3, "raw_win_rate": 0.75, "adjusted_delta": 0.04411764705882353}
+        {
+          "id": "matchup:13:6",
+          "type": "matchup",
+          "other_hero_id": 6,
+          "games": 4,
+          "wins": 3,
+          "raw_win_rate": 0.75,
+          "adjusted_delta": 0.04411764705882353
+        },
+        {
+          "id": "matchup:13:26",
+          "type": "matchup",
+          "other_hero_id": 26,
+          "games": 4,
+          "wins": 3,
+          "raw_win_rate": 0.75,
+          "adjusted_delta": 0.04411764705882353
+        },
+        {
+          "id": "synergy:13:2",
+          "type": "synergy",
+          "other_hero_id": 2,
+          "games": 4,
+          "wins": 3,
+          "raw_win_rate": 0.75,
+          "adjusted_delta": 0.04411764705882353
+        },
+        {
+          "id": "synergy:13:5",
+          "type": "synergy",
+          "other_hero_id": 5,
+          "games": 4,
+          "wins": 3,
+          "raw_win_rate": 0.75,
+          "adjusted_delta": 0.04411764705882353
+        }
       ],
-      "explanation": "У цих матчах герой мав вищу частку перемог проти одного з обраних суперників.",
+      "explanation": "Observed win rate against Drow Ranger was above baseline; the sample is limited.",
       "explanation_source": "llm"
     },
     {
@@ -225,12 +257,44 @@ HTTP 200. Use the demo request above.
       "baseline_win_rate": 0.375,
       "baseline_matches": 8,
       "evidence": [
-        {"id": "matchup:25:6", "type": "matchup", "other_hero_id": 6, "games": 4, "wins": 2, "raw_win_rate": 0.5, "adjusted_delta": 0.014705882352941176},
-        {"id": "matchup:25:26", "type": "matchup", "other_hero_id": 26, "games": 4, "wins": 2, "raw_win_rate": 0.5, "adjusted_delta": 0.014705882352941176},
-        {"id": "synergy:25:2", "type": "synergy", "other_hero_id": 2, "games": 4, "wins": 2, "raw_win_rate": 0.5, "adjusted_delta": 0.014705882352941176},
-        {"id": "synergy:25:5", "type": "synergy", "other_hero_id": 5, "games": 4, "wins": 2, "raw_win_rate": 0.5, "adjusted_delta": 0.014705882352941176}
+        {
+          "id": "matchup:25:6",
+          "type": "matchup",
+          "other_hero_id": 6,
+          "games": 4,
+          "wins": 2,
+          "raw_win_rate": 0.5,
+          "adjusted_delta": 0.014705882352941176
+        },
+        {
+          "id": "matchup:25:26",
+          "type": "matchup",
+          "other_hero_id": 26,
+          "games": 4,
+          "wins": 2,
+          "raw_win_rate": 0.5,
+          "adjusted_delta": 0.014705882352941176
+        },
+        {
+          "id": "synergy:25:2",
+          "type": "synergy",
+          "other_hero_id": 2,
+          "games": 4,
+          "wins": 2,
+          "raw_win_rate": 0.5,
+          "adjusted_delta": 0.014705882352941176
+        },
+        {
+          "id": "synergy:25:5",
+          "type": "synergy",
+          "other_hero_id": 5,
+          "games": 4,
+          "wins": 2,
+          "raw_win_rate": 0.5,
+          "adjusted_delta": 0.014705882352941176
+        }
       ],
-      "explanation": "У цих матчах герой мав вищу частку перемог проти одного з обраних суперників.",
+      "explanation": "Observed win rate against Drow Ranger was above baseline; the sample is limited.",
       "explanation_source": "llm"
     },
     {
@@ -239,12 +303,44 @@ HTTP 200. Use the demo request above.
       "baseline_win_rate": 0.625,
       "baseline_matches": 8,
       "evidence": [
-        {"id": "matchup:17:6", "type": "matchup", "other_hero_id": 6, "games": 4, "wins": 1, "raw_win_rate": 0.25, "adjusted_delta": -0.04411764705882353},
-        {"id": "matchup:17:26", "type": "matchup", "other_hero_id": 26, "games": 4, "wins": 1, "raw_win_rate": 0.25, "adjusted_delta": -0.04411764705882353},
-        {"id": "synergy:17:2", "type": "synergy", "other_hero_id": 2, "games": 4, "wins": 1, "raw_win_rate": 0.25, "adjusted_delta": -0.04411764705882353},
-        {"id": "synergy:17:5", "type": "synergy", "other_hero_id": 5, "games": 4, "wins": 1, "raw_win_rate": 0.25, "adjusted_delta": -0.04411764705882353}
+        {
+          "id": "matchup:17:6",
+          "type": "matchup",
+          "other_hero_id": 6,
+          "games": 4,
+          "wins": 1,
+          "raw_win_rate": 0.25,
+          "adjusted_delta": -0.04411764705882353
+        },
+        {
+          "id": "matchup:17:26",
+          "type": "matchup",
+          "other_hero_id": 26,
+          "games": 4,
+          "wins": 1,
+          "raw_win_rate": 0.25,
+          "adjusted_delta": -0.04411764705882353
+        },
+        {
+          "id": "synergy:17:2",
+          "type": "synergy",
+          "other_hero_id": 2,
+          "games": 4,
+          "wins": 1,
+          "raw_win_rate": 0.25,
+          "adjusted_delta": -0.04411764705882353
+        },
+        {
+          "id": "synergy:17:5",
+          "type": "synergy",
+          "other_hero_id": 5,
+          "games": 4,
+          "wins": 1,
+          "raw_win_rate": 0.25,
+          "adjusted_delta": -0.04411764705882353
+        }
       ],
-      "explanation": "У цих матчах герой мав нижчу частку перемог проти одного з обраних суперників.",
+      "explanation": "Observed win rate against Drow Ranger was below baseline; the sample is limited.",
       "explanation_source": "llm"
     }
   ]
@@ -274,12 +370,44 @@ HTTP 200. Use the same demo request. This is the response when OpenRouter return
       "baseline_win_rate": 0.375,
       "baseline_matches": 8,
       "evidence": [
-        {"id": "matchup:13:6", "type": "matchup", "other_hero_id": 6, "games": 4, "wins": 3, "raw_win_rate": 0.75, "adjusted_delta": 0.04411764705882353},
-        {"id": "matchup:13:26", "type": "matchup", "other_hero_id": 26, "games": 4, "wins": 3, "raw_win_rate": 0.75, "adjusted_delta": 0.04411764705882353},
-        {"id": "synergy:13:2", "type": "synergy", "other_hero_id": 2, "games": 4, "wins": 3, "raw_win_rate": 0.75, "adjusted_delta": 0.04411764705882353},
-        {"id": "synergy:13:5", "type": "synergy", "other_hero_id": 5, "games": 4, "wins": 3, "raw_win_rate": 0.75, "adjusted_delta": 0.04411764705882353}
+        {
+          "id": "matchup:13:6",
+          "type": "matchup",
+          "other_hero_id": 6,
+          "games": 4,
+          "wins": 3,
+          "raw_win_rate": 0.75,
+          "adjusted_delta": 0.04411764705882353
+        },
+        {
+          "id": "matchup:13:26",
+          "type": "matchup",
+          "other_hero_id": 26,
+          "games": 4,
+          "wins": 3,
+          "raw_win_rate": 0.75,
+          "adjusted_delta": 0.04411764705882353
+        },
+        {
+          "id": "synergy:13:2",
+          "type": "synergy",
+          "other_hero_id": 2,
+          "games": 4,
+          "wins": 3,
+          "raw_win_rate": 0.75,
+          "adjusted_delta": 0.04411764705882353
+        },
+        {
+          "id": "synergy:13:5",
+          "type": "synergy",
+          "other_hero_id": 5,
+          "games": 4,
+          "wins": 3,
+          "raw_win_rate": 0.75,
+          "adjusted_delta": 0.04411764705882353
+        }
       ],
-      "explanation": "У вибірці частка перемог проти одного з обраних суперників вища за загальну частку перемог героя.",
+      "explanation": "Against Drow Ranger, the observed win rate was above baseline; with Axe, the observed win rate was above baseline. Some pair samples are limited (fewer than 30 matches).",
       "explanation_source": "template"
     },
     {
@@ -288,12 +416,44 @@ HTTP 200. Use the same demo request. This is the response when OpenRouter return
       "baseline_win_rate": 0.375,
       "baseline_matches": 8,
       "evidence": [
-        {"id": "matchup:25:6", "type": "matchup", "other_hero_id": 6, "games": 4, "wins": 2, "raw_win_rate": 0.5, "adjusted_delta": 0.014705882352941176},
-        {"id": "matchup:25:26", "type": "matchup", "other_hero_id": 26, "games": 4, "wins": 2, "raw_win_rate": 0.5, "adjusted_delta": 0.014705882352941176},
-        {"id": "synergy:25:2", "type": "synergy", "other_hero_id": 2, "games": 4, "wins": 2, "raw_win_rate": 0.5, "adjusted_delta": 0.014705882352941176},
-        {"id": "synergy:25:5", "type": "synergy", "other_hero_id": 5, "games": 4, "wins": 2, "raw_win_rate": 0.5, "adjusted_delta": 0.014705882352941176}
+        {
+          "id": "matchup:25:6",
+          "type": "matchup",
+          "other_hero_id": 6,
+          "games": 4,
+          "wins": 2,
+          "raw_win_rate": 0.5,
+          "adjusted_delta": 0.014705882352941176
+        },
+        {
+          "id": "matchup:25:26",
+          "type": "matchup",
+          "other_hero_id": 26,
+          "games": 4,
+          "wins": 2,
+          "raw_win_rate": 0.5,
+          "adjusted_delta": 0.014705882352941176
+        },
+        {
+          "id": "synergy:25:2",
+          "type": "synergy",
+          "other_hero_id": 2,
+          "games": 4,
+          "wins": 2,
+          "raw_win_rate": 0.5,
+          "adjusted_delta": 0.014705882352941176
+        },
+        {
+          "id": "synergy:25:5",
+          "type": "synergy",
+          "other_hero_id": 5,
+          "games": 4,
+          "wins": 2,
+          "raw_win_rate": 0.5,
+          "adjusted_delta": 0.014705882352941176
+        }
       ],
-      "explanation": "У вибірці частка перемог проти одного з обраних суперників вища за загальну частку перемог героя.",
+      "explanation": "Against Drow Ranger, the observed win rate was above baseline; with Axe, the observed win rate was above baseline. Some pair samples are limited (fewer than 30 matches).",
       "explanation_source": "template"
     },
     {
@@ -302,12 +462,44 @@ HTTP 200. Use the same demo request. This is the response when OpenRouter return
       "baseline_win_rate": 0.625,
       "baseline_matches": 8,
       "evidence": [
-        {"id": "matchup:17:6", "type": "matchup", "other_hero_id": 6, "games": 4, "wins": 1, "raw_win_rate": 0.25, "adjusted_delta": -0.04411764705882353},
-        {"id": "matchup:17:26", "type": "matchup", "other_hero_id": 26, "games": 4, "wins": 1, "raw_win_rate": 0.25, "adjusted_delta": -0.04411764705882353},
-        {"id": "synergy:17:2", "type": "synergy", "other_hero_id": 2, "games": 4, "wins": 1, "raw_win_rate": 0.25, "adjusted_delta": -0.04411764705882353},
-        {"id": "synergy:17:5", "type": "synergy", "other_hero_id": 5, "games": 4, "wins": 1, "raw_win_rate": 0.25, "adjusted_delta": -0.04411764705882353}
+        {
+          "id": "matchup:17:6",
+          "type": "matchup",
+          "other_hero_id": 6,
+          "games": 4,
+          "wins": 1,
+          "raw_win_rate": 0.25,
+          "adjusted_delta": -0.04411764705882353
+        },
+        {
+          "id": "matchup:17:26",
+          "type": "matchup",
+          "other_hero_id": 26,
+          "games": 4,
+          "wins": 1,
+          "raw_win_rate": 0.25,
+          "adjusted_delta": -0.04411764705882353
+        },
+        {
+          "id": "synergy:17:2",
+          "type": "synergy",
+          "other_hero_id": 2,
+          "games": 4,
+          "wins": 1,
+          "raw_win_rate": 0.25,
+          "adjusted_delta": -0.04411764705882353
+        },
+        {
+          "id": "synergy:17:5",
+          "type": "synergy",
+          "other_hero_id": 5,
+          "games": 4,
+          "wins": 1,
+          "raw_win_rate": 0.25,
+          "adjusted_delta": -0.04411764705882353
+        }
       ],
-      "explanation": "У вибірці частка перемог проти одного з обраних суперників нижча за загальну частку перемог героя.",
+      "explanation": "Against Drow Ranger, the observed win rate was below baseline; with Axe, the observed win rate was below baseline. Some pair samples are limited (fewer than 30 matches).",
       "explanation_source": "template"
     }
   ]
@@ -353,7 +545,7 @@ HTTP 200. Demo hero 44 is in the catalog and has no matches in the fixture.
       "baseline_win_rate": 0.625,
       "baseline_matches": 8,
       "evidence": [],
-      "explanation": "Для цього драфту бракує статистики пар. Є загальна частка перемог героя.",
+      "explanation": "No pair evidence is available for this draft; the ranking uses overall win rate.",
       "explanation_source": "template"
     },
     {
@@ -362,7 +554,7 @@ HTTP 200. Demo hero 44 is in the catalog and has no matches in the fixture.
       "baseline_win_rate": 0.375,
       "baseline_matches": 8,
       "evidence": [],
-      "explanation": "Для цього драфту бракує статистики пар. Є загальна частка перемог героя.",
+      "explanation": "No pair evidence is available for this draft; the ranking uses overall win rate.",
       "explanation_source": "template"
     },
     {
@@ -371,7 +563,7 @@ HTTP 200. Demo hero 44 is in the catalog and has no matches in the fixture.
       "baseline_win_rate": null,
       "baseline_matches": 0,
       "evidence": [],
-      "explanation": "У вибірці немає матчів із цим героєм.",
+      "explanation": "No matches for this hero are available in the dataset.",
       "explanation_source": "template"
     }
   ]
@@ -564,6 +756,8 @@ async function recommend(draft: Draft, signal: AbortSignal): Promise<Recommendat
 2. Submit a snapshot of the current draft and show a loading state. Keep an incrementing request revision and an `AbortController`. On a new submit, increment the revision, abort the previous request, and give the new request its revision and signal.
 3. On any draft edit, increment the revision, abort the pending request, and mark visible recommendations stale. Apply a result, error, or loading-state cleanup only if its revision still matches the current revision. This guard also handles a late response that completes before the abort takes effect.
 4. Render up to three recommendations in the order returned. For `no_candidates`, show a clear empty state and let the user edit the pool or the draft. For HTTP 422, highlight the offending fields. For HTTP 503 or a transport error, preserve the current inputs and allow a retry.
-5. Use the response's `dataset.demo` flag to label synthetic data. Show counts beside rates and deltas so the user can see small samples. Use a missing-statistics label for a null baseline or score. For `baseline` mode, label the ordering as overall win rate and leave pair evidence empty. Display the Ukrainian explanation as plain text for both sources and render exact numbers from the response fields.
+5. Use the response's `dataset.demo` flag to label synthetic data. Show counts beside rates and deltas so the user can see small samples. Use a missing-statistics label for a null baseline or score. For `baseline` mode, label the ordering as overall win rate and leave pair evidence empty. Display the English explanation as plain text for both sources and render exact numbers from the response fields.
 
 The JSON blocks above are complete mock bodies. Pair them with their documented HTTP status in a fetch mock or a development proxy.
+
+Pair-based template explanations identify the strongest observed matchup and synergy by adjusted delta. They flag cited pairs with fewer than 30 matches as limited samples. Generated explanations receive hero names and the same evidence and are validated against the candidate and evidence IDs.

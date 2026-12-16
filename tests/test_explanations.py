@@ -20,16 +20,15 @@ def completion_response(candidates, kind):
     for candidate in reversed(candidates):
         evidence = candidate["evidence"]
         best = max(evidence, key=lambda item: abs(item["adjusted_delta"]))
-        direction = "вищу" if best["adjusted_delta"] > 0 else "нижчу"
-        relationship = (
-            "проти одного з обраних суперників" if best["type"] == "matchup"
-            else "разом з одним з обраних союзників"
-        )
+        direction = "above" if best["adjusted_delta"] > 0 else "below"
+        relationship = "against" if best["type"] == "matchup" else "with"
         items.append({
             "hero_id": candidate["hero_id"],
-            "text": f"У цих матчах герой мав {direction} частку перемог {relationship}.",
+            "text": f"Observed win rate {relationship} {best['other_hero_name']} was {direction} baseline; the sample is limited.",
             "evidence_ids": [best["id"]],
         })
+    if kind == "wrong_language":
+        items[0]["text"] = "Це український текст."
     if kind == "wrong_reference":
         items[0]["evidence_ids"] = items[-1]["evidence_ids"]
     elif kind == "wrong_hero":
@@ -83,6 +82,8 @@ def provider_response(request, kind="valid"):
     assert set(payload) == {"candidates", "ranking_mode"}
     assert payload["ranking_mode"] == "draft_score"
     assert len(payload["candidates"]) == 3
+    assert all(candidate["hero_name"] and all(pair["other_hero_name"] for pair in candidate["evidence"])
+               for candidate in payload["candidates"])
     assert body["model"] == "openrouter/free"
     assert body["response_format"]["type"] == "json_schema"
     content = completion_response(payload["candidates"], kind)
@@ -142,7 +143,7 @@ def test_verified_explanations_leave_ranking_untouched_and_cache_normalized_draf
 
 @pytest.mark.parametrize("failure", [
     "rate_limit", "provider_error", "timeout", "wrong_reference", "wrong_hero", "missing_hero", "invalid_json",
-    "invalid_envelope", "disconnect",
+    "invalid_envelope", "disconnect", "wrong_language",
 ])
 def test_provider_failure_falls_back_without_caching_failure(
     client, settings, draft_payload, failure,
@@ -228,3 +229,28 @@ def test_deadline_cancels_provider_routing(client, settings, draft_payload, monk
         assert with_key.post("/draft/recommendations", json=draft_payload).json() == baseline
         assert perf_counter() - started < 0.75
         assert cancelled.is_set()
+
+
+def test_template_names_and_sample_boundaries():
+    from draft_coach.models.recommendation import Evidence, RankedHero
+    from draft_coach.services.explanations import template
+
+    def pair(kind, other, games, delta):
+        return Evidence(id=f"{kind}:13:{other}", type=kind, other_hero_id=other,
+                        games=games, wins=games // 2, raw_win_rate=0.5, adjusted_delta=delta)
+
+    hero = RankedHero(hero_id=13, score=0.0, baseline_win_rate=0.5, baseline_matches=50,
+                      evidence=[pair("matchup", 6, 29, -0.1),
+                                pair("matchup", 26, 40, 0.02),
+                                pair("synergy", 5, 30, 0.08)])
+    names = {6: "Drow Ranger", 26: "Lion", 5: "Crystal Maiden"}
+    explanation = template(hero, names)
+    assert "Against Drow Ranger" in explanation
+    assert "below baseline" in explanation
+    assert "with Crystal Maiden" in explanation
+    assert "above baseline" in explanation
+    assert "limited" in explanation
+    assert "Lion" not in explanation
+
+    hero.evidence[0].games = 30
+    assert "limited" not in template(hero, names)

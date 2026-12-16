@@ -37,7 +37,7 @@ class RecommendationService:
         snapshot, mode, ranked = await run_in_threadpool(self._rank_draft, draft)
         logger.info("draft_ranking duration_ms=%.1f", (perf_counter() - started) * 1000)
         recommendations = await self.explainer.explain(
-            draft, snapshot.version, mode, ranked, self.shrinkage_games
+            draft, snapshot.version, mode, ranked, self.shrinkage_games, snapshot.hero_names
         )
         return DraftResult(
             status="ok" if ranked else "no_candidates",

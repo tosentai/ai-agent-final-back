@@ -1,6 +1,6 @@
 # CreepStat Draft Coach
 
-FastAPI backend for recommending the next Dota 2 hero pick from a player's pool. The ranker combines match-wide opponent and teammate results, with optional Ukrainian explanations from OpenRouter.
+FastAPI backend for recommending the next Dota 2 hero pick from a player's pool. The ranker combines match-wide opponent and teammate results, with optional English explanations from OpenRouter.
 
 ## Run the API with public matches
 
@@ -56,12 +56,12 @@ Catalog sync upserts the [dotaconstants hero catalog](https://github.com/odota/d
 
 For each observed opponent or teammate pair, the ranker computes `(pair win rate - hero baseline) × games / (games + SHRINKAGE_GAMES)`. It averages matchup and synergy evidence separately. When both components are present, the score uses 60% matchup and 40% synergy. With one component, it uses that component at full weight. Across all modes, the underlying statistics cover the whole match. Position identifies the player's pool.
 
-OpenRouter receives one structured request for the top recommendations when each has pair evidence. Ranking and evidence are computed locally. The server validates the response against the selected heroes and their evidence IDs. Successful replies are cached in the API process by normalized draft, dataset version, model, shrinkage setting, and prompt version. The backend allows up to eight seconds for routing, streamed generation, and validation, with a 600-token output budget and no retries. Missing credentials, insufficient evidence, timeouts, rate limits, and invalid provider replies use deterministic Ukrainian templates.
+OpenRouter receives one structured request for the top recommendations when each has pair evidence. Ranking and evidence are computed locally. The server validates the response against the selected heroes and their evidence IDs. Successful replies are cached in the API process by normalized draft, dataset version, model, shrinkage setting, and prompt version. The backend allows up to eight seconds for routing, streamed generation, and validation, with a 600-token output budget and no retries. Missing credentials, insufficient evidence, timeouts, rate limits, and invalid provider replies use deterministic English templates.
 
 ## Backend structure
 
 - `draft_coach/api/` wires FastAPI, CORS, and application-scoped dependencies. Its routers group reference data and draft recommendations, and translate failures into HTTP responses.
-- `draft_coach/services/` builds recommendations from a consistent data snapshot. It contains ranking and the Ukrainian explanation service.
+- `draft_coach/services/` builds recommendations from a consistent data snapshot. It contains ranking and the English explanation service.
 - `draft_coach/models/` groups the shared draft, hero, dataset, and recommendation schemas by subject. Match and statistics records also live here, so imports, storage, and ranking can share their types. The HTTP error schemas live in `draft_coach/api/errors.py`.
 - `draft_coach/data/` handles catalog sync, OpenDota imports, and SQLite reads and publication transactions.
 - `draft_coach/cli.py` exposes the import commands. `draft_coach/config.py` loads shared application settings.
